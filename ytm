@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Lanzador: usa el entorno virtual que está junto a este script.
+DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+if [ ! -x "$DIR/.venv/bin/python" ]; then
+  echo "Falta el entorno virtual. Instálalo con:"
+  echo "  cd \"$DIR\" && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt"
+  exit 1
+fi
+exec "$DIR/.venv/bin/python" "$DIR/ytm.py" "$@"

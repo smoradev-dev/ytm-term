@@ -1,0 +1,4 @@
+textual>=8.2
+yt-dlp[default]>=2026.12.12
+python-vlc>=3.0.21203
+pillow>=11.1
