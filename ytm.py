@@ -5,13 +5,14 @@ import threading
 import time
 
 from textual import on, work
-from textual.app import App, ComposeResult
+from textual.app import App, ComposeResult, SystemCommand
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Button, DataTable, Footer, Header, Input, Static
 
 from backend import (Player, accent_color, cover_image, fmt_time, readable_on, search, shade,
                      stream_url)
+import config
 from widgets import Cover, SeekBar
 
 DEFAULT_ACCENT = "#e5484d"
@@ -46,6 +47,13 @@ class YTM(App):
     #btn-toggle { min-width: 7; text-style: bold; }
     #btn-shuffle, #btn-repeat { color: $text-muted; }
     #vol { width: auto; margin-right: 1; }
+
+    /* Modo transparente: "ansi_default" es el fondo propio de tu terminal. */
+    App.-transparent Screen, App.-transparent Header, App.-transparent Footer,
+    App.-transparent Input, App.-transparent #lists, App.-transparent DataTable,
+    App.-transparent DataTable > .datatable--header,
+    App.-transparent DataTable > .datatable--odd-row,
+    App.-transparent DataTable > .datatable--even-row { background: ansi_default; }
     """
     BINDINGS = [
         Binding("slash", "focus_search", "Buscar"),
@@ -60,6 +68,7 @@ class YTM(App):
         Binding("right", "seek(10)", "+10s", show=False, priority=True),
         Binding("plus,equals_sign", "volume(5)", "Vol+", show=False),
         Binding("minus", "volume(-5)", "Vol-", show=False),
+        Binding("t", "transparency", "Transparencia", show=False),
         Binding("escape", "focus_results", show=False),
         Binding("q", "quit", "Salir"),
     ]
@@ -78,6 +87,8 @@ class YTM(App):
         self.accent = DEFAULT_ACCENT
         self.loading = False
         self.spin = 0
+        self.options = config.load()
+        self.transparent = False
         self.started_at = 0.0          # cuándo le pasamos el enlace a VLC
         self.retried = False           # ya reintentamos esta canción una vez
 
@@ -119,6 +130,36 @@ class YTM(App):
         self.set_interval(0.5, self.tick)
         self.set_interval(0.18, self.animate_eq)
         self.apply_accent(DEFAULT_ACCENT)
+        if self.options["theme"] in self.available_themes:
+            self.theme = self.options["theme"]
+        self.theme_changed_signal.subscribe(self, self.remember_theme)
+        self.set_transparency(self.options["transparent"], announce=False)
+
+    # ----------------------------------------------------------- opciones --
+    def get_system_commands(self, screen):
+        yield from super().get_system_commands(screen)
+        estado = "desactivar" if self.transparent else "activar"
+        yield SystemCommand("Transparencia", f"Fondo transparente: {estado} (tecla t)",
+                            self.action_transparency)
+
+    def action_transparency(self):
+        self.set_transparency(not self.transparent)
+
+    def set_transparency(self, on, announce=True):
+        self.transparent = on
+        # Sin esto Textual convierte "ansi_default" a un color fijo y no se vería el fondo.
+        self.ansi_color = on
+        self.set_class(on, "-transparent")
+        self.apply_accent(self.accent)
+        self.options["transparent"] = on
+        config.save(self.options)
+        if announce:
+            self.notify("Se ve el fondo de tu terminal" if on else "Fondo sólido",
+                        title=f"Transparencia {'activada' if on else 'desactivada'}", timeout=2)
+
+    def remember_theme(self, theme):
+        self.options["theme"] = theme.name
+        config.save(self.options)
 
     # ----------------------------------------------------------- refresco --
     def tick(self):
@@ -179,7 +220,8 @@ class YTM(App):
         player = self.query_one("#player")
         player.styles.border = ("round", color)
         player.styles.border_title_color = color
-        bg = shade(color, 0.14)
+        # Transparente: sin relleno, el color de la carátula queda solo en marco, título y barra.
+        bg = "ansi_default" if self.transparent else shade(color, 0.14)
         player.styles.background = bg
         # Fondo explícito en cada pieza: con fondo transparente Textual dejaba restos del color anterior.
         for w in self.query("#info, #info Static, #info SeekBar, #controls"):

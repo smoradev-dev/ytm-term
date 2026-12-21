@@ -51,17 +51,27 @@ ln -s "$PWD/ytm" ~/.local/bin/ytm
 | `s` | Aleatorio |
 | `r` | Repetir: no → todo → una |
 | `Tab` | Cambiar de panel |
-| `Ctrl+P` | Paleta de comandos (incluye cambiar de tema) |
+| `t` | Fondo transparente (activar/desactivar) |
+| `Ctrl+P` | Paleta de comandos: tema, transparencia y más |
 | `q` | Salir |
 
 También puedes usar el mouse: clic en una fila para reproducirla, en los botones,
 o en la barra de progreso para saltar a ese momento.
+
+## Opciones
+
+Desde la paleta (`Ctrl+P`) puedes cambiar el **tema** y activar la **transparencia**,
+que deja ver el fondo de tu terminal detrás de la app. Se nota si tu terminal tiene
+fondo translúcido o una imagen; si no, verás su color de fondo normal.
+
+Ambas opciones se guardan en `~/.config/ytm-term/config.json`.
 
 ## Archivos
 
 - `ytm.py`: la aplicación Textual (paneles, cola, atajos)
 - `widgets.py`: carátula en la terminal y barra de progreso clicable
 - `backend.py`: búsqueda y enlaces de audio (yt-dlp), carátula y color de acento, reproductor VLC
+- `config.py`: opciones guardadas (tema y transparencia)
 - `ytm`: lanzador que usa el entorno virtual `.venv`
 
 ## Si deja de sonar
