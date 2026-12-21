@@ -38,7 +38,22 @@ def stream_url(video_id):
     opts = {**YDL_BASE, "format": "bestaudio/best"}
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
-    return info["url"]
+    # YouTube espera que el audio se pida con la misma identidad con que se obtuvo el enlace.
+    return info["url"], info.get("http_headers", {}).get("User-Agent")
+
+
+def related(video_id, limit=15):
+    """Canciones parecidas, sacadas del "Mix" que YouTube arma para cada video (lista RD<id>)."""
+    opts = {**YDL_BASE, "extract_flat": "in_playlist", "skip_download": True, "playlistend": limit}
+    url = f"https://www.youtube.com/watch?v={video_id}&list=RD{video_id}"
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(url, download=False)
+    return [
+        {"id": e["id"], "title": e.get("title") or "?",
+         "channel": e.get("channel") or e.get("uploader") or "",
+         "duration": e.get("duration"), "auto": True}
+        for e in info.get("entries") or [] if e and e.get("id") and e["id"] != video_id
+    ]
 
 
 def cover_image(video_id):
@@ -92,11 +107,16 @@ class Player:
         return self.mp.get_state() in (vlc.State.Playing, vlc.State.Paused) and self.mp.get_time() > 0
 
     def failed(self):
-        return self.mp.get_state() == vlc.State.Error
+        """Error de VLC, o "terminó" sin haber sonado (le pasa a ~1 de cada 4 enlaces de YouTube)."""
+        state = self.mp.get_state()
+        return state == vlc.State.Error or (state == vlc.State.Ended and self.mp.get_time() <= 0)
 
-    def play(self, url):
+    def play(self, url, user_agent=None):
         self.ended.clear()
-        self.mp.set_media(self.vlc.media_new(url))
+        media = self.vlc.media_new(url)
+        if user_agent:
+            media.add_option(f":http-user-agent={user_agent}")
+        self.mp.set_media(media)
         self.mp.play()
         self.mp.audio_set_volume(self._volume)
 

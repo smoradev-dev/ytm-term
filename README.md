@@ -51,6 +51,7 @@ ln -s "$PWD/ytm" ~/.local/bin/ytm
 | `s` | Aleatorio |
 | `r` | Repetir: no → todo → una |
 | `Tab` | Cambiar de panel |
+| `o` | Reproducción automática (activar/desactivar) |
 | `t` | Fondo transparente (activar/desactivar) |
 | `Ctrl+P` | Paleta de comandos: tema, transparencia y más |
 | `q` | Salir |
@@ -60,18 +61,22 @@ o en la barra de progreso para saltar a ese momento.
 
 ## Opciones
 
+**Reproducción automática** (botón *Auto* o tecla `o`, activada por defecto): cuando se
+acaba la cola, añade canciones parecidas a la última (del "Mix" de YouTube) y sigue
+sonando. En la cola aparecen marcadas con `∞`.
+
 Desde la paleta (`Ctrl+P`) puedes cambiar el **tema** y activar la **transparencia**,
 que deja ver el fondo de tu terminal detrás de la app. Se nota si tu terminal tiene
 fondo translúcido o una imagen; si no, verás su color de fondo normal.
 
-Ambas opciones se guardan en `~/.config/ytm-term/config.json`.
+Estas opciones se guardan en `~/.config/ytm-term/config.json`.
 
 ## Archivos
 
 - `ytm.py`: la aplicación Textual (paneles, cola, atajos)
 - `widgets.py`: carátula en la terminal y barra de progreso clicable
 - `backend.py`: búsqueda y enlaces de audio (yt-dlp), carátula y color de acento, reproductor VLC
-- `config.py`: opciones guardadas (tema y transparencia)
+- `config.py`: opciones guardadas (tema, transparencia y reproducción automática)
 - `ytm`: lanzador que usa el entorno virtual `.venv`
 
 ## Si deja de sonar

@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 PATH = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "ytm-term" / "config.json"
-DEFAULTS = {"transparent": False, "theme": "textual-dark"}
+DEFAULTS = {"transparent": False, "theme": "textual-dark", "autoplay": True}
 
 
 def load():
