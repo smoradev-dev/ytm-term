@@ -15,5 +15,8 @@ def load():
 
 
 def save(options):
-    PATH.parent.mkdir(parents=True, exist_ok=True)
-    PATH.write_text(json.dumps(options, indent=2))
+    try:
+        PATH.parent.mkdir(parents=True, exist_ok=True)
+        PATH.write_text(json.dumps(options, indent=2))
+    except OSError:                   # sin permiso o disco lleno: la app sigue, solo no se guarda
+        pass

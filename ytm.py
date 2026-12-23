@@ -195,12 +195,13 @@ class YTM(App):
     def set_transparency(self, on, announce=True):
         self.transparent = on
         # Sin esto Textual convierte "ansi_default" a un color fijo y no se vería el fondo.
-        self.ansi_color = on
+        # None (y no False) deja que cada tema decida: los temas "ansi-*" lo necesitan.
+        self.ansi_color = True if on else None
         self.set_class(on, "-transparent")
         self.apply_accent(self.accent)
-        self.options["transparent"] = on
-        config.save(self.options)
-        if announce:
+        if announce:                   # al arrancar solo se aplica lo ya guardado
+            self.options["transparent"] = on
+            config.save(self.options)
             self.notify("Se ve el fondo de tu terminal" if on else "Fondo sólido",
                         title=f"Transparencia {'activada' if on else 'desactivada'}", timeout=2)
 
@@ -242,7 +243,8 @@ class YTM(App):
         Devuelve True si cambió de canción."""
         waited = time.monotonic() - self.started_at
         if self.player.started():
-            self.retries = 0
+            if self.max_pos >= 3:      # mismo límite que _tick: antes de eso aún puede ser un enlace roto
+                self.retries = 0
             return False
         # Le damos 1 s de gracia: justo tras play() VLC aún puede mostrar el estado anterior.
         if (self.player.failed() and waited > 1) or waited > 12:
@@ -357,6 +359,7 @@ class YTM(App):
         self.load_cover(track, self.gen)
 
     def stop_playback(self, message):
+        self.gen += 1                  # descarta cargas y búsquedas de parecidas en curso
         self.player.stop()
         self.current, self.loading = None, False
         self.set_track_info(message, "Pulsa / para buscar música")
@@ -419,6 +422,10 @@ class YTM(App):
 
     def add_related(self, tracks, gen):
         if gen != self.gen:                       # mientras buscaba, elegiste otra canción
+            return
+        nxt = self.choose_next()
+        if nxt is not None:                       # encolaste algo mientras buscaba: va primero
+            self.play_index(nxt)
             return
         known = {t["id"] for t in self.queue}
         fresh = [t for t in tracks if t["id"] not in known][:10]
