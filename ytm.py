@@ -86,6 +86,7 @@ class YTM(App):
         self.current = None            # índice en self.queue de lo que suena
         self.repeat = "off"            # "off" | "all" | "one"
         self.shuffle = False
+        self.failures = 0              # canciones seguidas que no se pudieron reproducir
         self.played = set()            # índices ya sonados en esta vuelta (útil para shuffle)
         self.history = []              # índices en el orden en que sonaron (para "anterior")
         self.gen = 0                   # evita carreras si saltas de canción rápido
@@ -227,7 +228,7 @@ class YTM(App):
                 self.song_failed()
                 return
             else:
-                self.next()
+                self.next(ended=True)
         playing = self.current is not None and not self.loading and not self.player.paused()
         self.query_one("#btn-toggle", Button).label = "‖" if playing else "▶"
         if self.current is None or self.loading:
@@ -244,7 +245,7 @@ class YTM(App):
         waited = time.monotonic() - self.started_at
         if self.player.started():
             if self.max_pos >= 3:      # mismo límite que _tick: antes de eso aún puede ser un enlace roto
-                self.retries = 0
+                self.retries = self.failures = 0
             return False
         # Le damos 1 s de gracia: justo tras play() VLC aún puede mostrar el estado anterior.
         if (self.player.failed() and waited > 1) or waited > 12:
@@ -261,7 +262,12 @@ class YTM(App):
             self.retries = 0
             self.notify(self.queue[self.current]["title"], title="No se pudo reproducir",
                         severity="error")
-            self.next()
+            self.failures += 1
+            if self.repeat == "all" and self.failures >= len(self.queue):
+                self.failures = 0      # falló la cola entera (¿sin internet?): no dar vueltas sin fin
+                self.stop_playback("No se pudo reproducir la cola")
+            else:
+                self.next()
 
     def animate_eq(self):
         """Ecualizador de adorno: barritas aleatorias mientras suena, planas en pausa."""
@@ -327,22 +333,31 @@ class YTM(App):
             table.move_cursor(row=min(row, len(self.queue) - 1))
 
     # -------------------------------------------------------------- cola --
-    def choose_next(self):
+    def choose_next(self, ended=False):
         """Devuelve el índice de la siguiente canción en self.queue, o None para parar.
 
-        Estado disponible: self.queue, self.current, self.repeat ("off"/"all"/"one"),
-        self.shuffle (bool) y self.played (set de índices ya sonados en esta vuelta).
+        ended: la canción terminó sola. "Repetir una" solo aplica en ese caso: si pulsaste
+        "siguiente" o el enlace falló, hay que avanzar.
         """
-        # TODO(human): respetar self.repeat y self.shuffle.
-        # De momento: reproducción lineal, se detiene al final de la cola.
+        if ended and self.repeat == "one" and self.current is not None:
+            return self.current
+        if self.shuffle:
+            pending = [i for i in range(len(self.queue)) if i not in self.played]
+            if not pending and (self.repeat == "all" or self.current is None):
+                self.played.clear()                # vuelta nueva, sin repetir la que acaba de sonar
+                pending = [i for i in range(len(self.queue)) if i != self.current]
+                pending = pending or list(range(len(self.queue)))
+            return random.choice(pending) if pending else None
         nxt = 0 if self.current is None else self.current + 1
+        if nxt >= len(self.queue) and self.repeat == "all":
+            nxt = 0
         return nxt if nxt < len(self.queue) else None
 
     def play_index(self, i, record=True, retry=False):
         if i is None or not (0 <= i < len(self.queue)):
             self.stop_playback("Fin de la cola")
             return
-        if record and self.current is not None:
+        if record and self.current is not None and i != self.current:
             self.history.append(self.current)
         self.current, track = i, self.queue[i]
         self.played.add(i)
@@ -398,8 +413,8 @@ class YTM(App):
             self.started_at = time.monotonic()
             self.loading = False
 
-    def next(self):
-        nxt = self.choose_next()
+    def next(self, ended=False):
+        nxt = self.choose_next(ended)
         if nxt is None and self.autoplay and self.current is not None:
             self.continue_with_related(self.queue[self.current])
         else:
