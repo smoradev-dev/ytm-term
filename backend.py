@@ -111,11 +111,13 @@ class Player:
         state = self.mp.get_state()
         return state == vlc.State.Error or (state == vlc.State.Ended and self.mp.get_time() <= 0)
 
-    def play(self, url, user_agent=None):
+    def play(self, url, user_agent=None, start=0):
         self.ended.clear()
         media = self.vlc.media_new(url)
         if user_agent:
             media.add_option(f":http-user-agent={user_agent}")
+        if start:
+            media.add_option(f":start-time={start:.1f}")
         self.mp.set_media(media)
         self.mp.play()
         self.mp.audio_set_volume(self._volume)

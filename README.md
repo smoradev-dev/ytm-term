@@ -48,6 +48,8 @@ ln -s "$PWD/ytm" ~/.local/bin/ytm
 | `n` / `b` | Siguiente / anterior |
 | `←` / `→` | Retroceder / adelantar 10 s |
 | `+` / `-` | Volumen |
+| `f` | Marcar o quitar como favorita la fila elegida |
+| `v` | Ver tus favoritas en el panel izquierdo |
 | `s` | Aleatorio |
 | `r` | Repetir: no → todo → una |
 | `Tab` | Cambiar de panel |
@@ -58,6 +60,14 @@ ln -s "$PWD/ytm" ~/.local/bin/ytm
 
 También puedes usar el mouse: clic en una fila para reproducirla, en los botones,
 o en la barra de progreso para saltar a ese momento.
+
+## Cola y favoritas guardadas
+
+Al cerrar, la app recuerda la cola, la canción y el segundo en que ibas. Al volver a
+abrirla queda todo en pausa: pulsa `espacio` para seguir. El botón `♥` del reproductor
+marca como favorita la canción que está sonando.
+
+Se guardan en `~/.local/share/ytm-term/library.db` (SQLite), solo en tu equipo.
 
 ## Opciones
 
@@ -76,6 +86,7 @@ Estas opciones se guardan en `~/.config/ytm-term/config.json`.
 - `ytm.py`: la aplicación Textual (paneles, cola, atajos)
 - `widgets.py`: carátula en la terminal y barra de progreso clicable
 - `backend.py`: búsqueda y enlaces de audio (yt-dlp), carátula y color de acento, reproductor VLC
+- `store.py`: cola, sesión y favoritas guardadas (SQLite)
 - `config.py`: opciones guardadas (tema, transparencia y reproducción automática)
 - `ytm`: lanzador que usa el entorno virtual `.venv`
 

@@ -4,6 +4,7 @@ import random
 import threading
 import time
 
+from rich.text import Text
 from textual import on, work
 from textual.app import App, ComposeResult, SystemCommand
 from textual.binding import Binding
@@ -15,10 +16,12 @@ from textual.widgets import Button, DataTable, Footer, Header, Input, Static
 from backend import (Player, accent_color, cover_image, fmt_time, readable_on, related, search,
                      shade, stream_url)
 import config
+from store import Store
 from widgets import Cover, SeekBar
 
 DEFAULT_ACCENT = "#e5484d"
 EQ_LEVELS = "▁▂▃▄▅▆▇█"
+SAVE_EVERY = 5                  # segundos entre guardados de por dónde va la canción
 MAX_RETRIES = 2                 # intentos extra con un enlace nuevo antes de saltar la canción
 
 
@@ -48,7 +51,7 @@ class YTM(App):
     #controls { height: 1; }
     Ctl { height: 1; min-width: 5; border: none; margin-right: 1; background: $panel; }
     #btn-toggle { min-width: 7; text-style: bold; }
-    #btn-shuffle, #btn-repeat, #btn-auto { color: $text-muted; }
+    #btn-fav, #btn-shuffle, #btn-repeat, #btn-auto { color: $text-muted; }
     #vol { width: auto; margin-right: 1; }
 
     /* Modo transparente: "ansi_default" es el fondo propio de tu terminal. */
@@ -65,8 +68,10 @@ class YTM(App):
         Binding("b", "prev", "Ant."),
         Binding("a", "enqueue", "Encolar"),
         Binding("d", "remove", "Quitar"),
-        Binding("s", "shuffle", "Aleatorio"),
-        Binding("r", "repeat", "Repetir"),
+        Binding("f", "favorite", "Marcar ♥"),
+        Binding("v", "show_favorites", "Favoritas"),
+        Binding("s", "shuffle", "Aleatorio", show=False),
+        Binding("r", "repeat", "Repetir", show=False),
         Binding("left", "seek(-10)", "-10s", show=False, priority=True),
         Binding("right", "seek(10)", "+10s", show=False, priority=True),
         Binding("plus,equals_sign", "volume(5)", "Vol+", show=False),
@@ -100,7 +105,13 @@ class YTM(App):
         self.loading_text = "Cargando…"
         self.started_at = 0.0          # cuándo le pasamos el enlace a VLC
         self.retries = 0               # reintentos hechos con la canción actual
-        self.max_pos = 0.0             # hasta dónde llegó a sonar la canción actual
+        self.max_pos = 0.0             # cuántos segundos llegó a sonar la canción actual
+        self.start_at = 0.0            # segundo desde el que se pidió reproducir
+        self.parked = None             # canción restaurada sin empezar: segundo en que iba, o None
+        self.saved_at = 0.0            # último guardado de la posición
+        self.store = Store()
+        self.favorites = {t["id"] for t in self.store.favorites()}
+        self.showing_favorites = False # el panel izquierdo muestra favoritas, no una búsqueda
 
     # ------------------------------------------------------------ layout --
     def compose(self) -> ComposeResult:
@@ -112,8 +123,8 @@ class YTM(App):
         with Horizontal(id="player"):
             yield Cover(id="cover")
             with Vertical(id="info"):
-                yield Static("Nada sonando", id="title")
-                yield Static("Pulsa / para buscar música", id="artist")
+                yield Static("Nada sonando", id="title", markup=False)
+                yield Static("Pulsa / para buscar música", id="artist", markup=False)
                 yield Static(id="state")
                 yield Static(id="spacer")
                 yield SeekBar(id="seek")
@@ -121,6 +132,7 @@ class YTM(App):
                     yield Ctl("◀◀", id="btn-prev")
                     yield Ctl("▶", id="btn-toggle")
                     yield Ctl("▶▶", id="btn-next")
+                    yield Ctl("♥", id="btn-fav")
                     yield Ctl("Aleatorio", id="btn-shuffle")
                     yield Ctl("Repetir", id="btn-repeat")
                     yield Ctl("Auto", id="btn-auto")
@@ -132,7 +144,7 @@ class YTM(App):
     def on_mount(self):
         res = self.query_one("#results", DataTable)
         res.border_title = "Resultados"
-        res.add_columns("Título", "Dur.", "Canal")
+        res.add_columns(" ", "Título", "Dur.", "Canal")
         q = self.query_one("#queue", DataTable)
         q.border_title = "Cola"
         q.add_columns(" ", "Título", "Dur.")
@@ -145,6 +157,38 @@ class YTM(App):
             self.theme = self.options["theme"]
         self.theme_changed_signal.subscribe(self, self.remember_theme)
         self.set_transparency(self.options["transparent"], announce=False)
+        self.restore_session()
+        if not self.store.persistent:
+            self.notify("No se pudo abrir la biblioteca: la cola y los favoritos no se guardarán",
+                        severity="warning", timeout=6)
+
+    # ------------------------------------------------------------ sesión --
+    def restore_session(self):
+        """Recupera la cola y deja la última canción en pausa donde iba; suena al pulsar espacio."""
+        self.queue, current, seconds = self.store.load_session()
+        if current is not None:
+            track = self.queue[current]
+            length = track["duration"] or 0
+            if length and seconds > length - 10:   # ya casi terminaba: mejor desde el principio
+                seconds = 0
+            self.current, self.parked = current, seconds
+            self.played = {current}
+            self.set_track_info(track["title"], track["channel"])
+            self.query_one("#seek", SeekBar).set(seconds, length)
+            self.load_cover(track, self.gen)
+        if self.queue:
+            self.query_one("#queue", DataTable).focus()
+        self.refresh_queue()
+        self.query_one("#queue", DataTable).move_cursor(row=current or 0)
+
+    def current_second(self):
+        if self.parked is not None:
+            return self.parked
+        return self.start_at if self.loading else self.player.position()[0]
+
+    def save_session(self):
+        self.store.save_session(self.queue, self.current, self.current_second())
+        self.saved_at = time.monotonic()
 
     # ----------------------------------------------------------- opciones --
     def get_system_commands(self, screen):
@@ -229,14 +273,18 @@ class YTM(App):
                 return
             else:
                 self.next(ended=True)
-        playing = self.current is not None and not self.loading and not self.player.paused()
+        playing = (self.current is not None and not self.loading and self.parked is None
+                   and not self.player.paused())
         self.query_one("#btn-toggle", Button).label = "‖" if playing else "▶"
-        if self.current is None or self.loading:
+        if self.current is None or self.loading or self.parked is not None:
             return
         if self.watchdog() or self.current is None:
             return
         pos, length = self.player.position()
-        self.max_pos = max(self.max_pos, pos)
+        self.max_pos = max(self.max_pos, pos - self.start_at)
+        if time.monotonic() - self.saved_at > SAVE_EVERY:   # por si cierras la terminal de golpe
+            self.store.save_seconds(pos)
+            self.saved_at = time.monotonic()
         self.query_one("#seek", SeekBar).set(pos, length or (self.queue[self.current]["duration"] or 0))
 
     def watchdog(self):
@@ -261,7 +309,7 @@ class YTM(App):
         else:
             self.retries = 0
             self.notify(self.queue[self.current]["title"], title="No se pudo reproducir",
-                        severity="error")
+                        severity="error", markup=False)
             self.failures += 1
             if self.repeat == "all" and self.failures >= len(self.queue):
                 self.failures = 0      # falló la cola entera (¿sin internet?): no dar vueltas sin fin
@@ -281,6 +329,8 @@ class YTM(App):
             self.spin += 1
             spin = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[self.spin % 10]
             state.update(f"[{self.accent}]{spin}[/] [dim]{self.loading_text}[/]")
+        elif self.parked is not None:
+            state.update("[dim]▁▁▁▁▁  En pausa · espacio para seguir[/]")
         elif self.player.paused():
             state.update("[dim]▁▁▁▁▁  En pausa[/]")
         else:
@@ -314,6 +364,8 @@ class YTM(App):
         shuffle, repeat = self.query_one("#btn-shuffle"), self.query_one("#btn-repeat")
         shuffle.styles.color = self.accent if self.shuffle else None
         repeat.styles.color = self.accent if self.repeat != "off" else None
+        fav = self.current is not None and self.queue[self.current]["id"] in self.favorites
+        self.query_one("#btn-fav").styles.color = self.accent if fav else None
         self.query_one("#btn-auto").styles.color = self.accent if self.autoplay else None
         repeat.label = {"off": "Repetir", "all": "Repetir todo", "one": "Repetir una"}[self.repeat]
         vol = self.player.volume()
@@ -327,10 +379,14 @@ class YTM(App):
         table.clear()
         for i, t in enumerate(self.queue):
             mark = "♪" if i == self.current else ("[dim]∞[/]" if t.get("auto") else "")
-            table.add_row(mark, t["title"][:28], fmt_time(t["duration"]))
+            if t["id"] in self.favorites:
+                mark += "♥"
+            table.add_row(mark, Text(t["title"][:28]), fmt_time(t["duration"]))
         table.border_title = f"Cola ({len(self.queue)})"
         if self.queue:
             table.move_cursor(row=min(row, len(self.queue) - 1))
+        self.update_modes()
+        self.save_session()                       # todo cambio en la cola pasa por aquí
 
     # -------------------------------------------------------------- cola --
     def choose_next(self, ended=False):
@@ -353,7 +409,7 @@ class YTM(App):
             nxt = 0
         return nxt if nxt < len(self.queue) else None
 
-    def play_index(self, i, record=True, retry=False):
+    def play_index(self, i, record=True, retry=False, start=0.0):
         if i is None or not (0 <= i < len(self.queue)):
             self.stop_playback("Fin de la cola")
             return
@@ -364,11 +420,13 @@ class YTM(App):
         self.max_pos = 0.0
         if not retry:
             self.retries = 0
+            self.start_at = start
+        self.parked = None
         self.gen += 1
         self.loading = True
         self.loading_text = "Cargando…"
         self.set_track_info(track["title"], track["channel"])
-        self.query_one("#seek", SeekBar).set(0, track["duration"] or 0)
+        self.query_one("#seek", SeekBar).set(self.start_at, track["duration"] or 0)
         self.refresh_queue()
         self.load(track, self.gen)
         self.load_cover(track, self.gen)
@@ -376,7 +434,7 @@ class YTM(App):
     def stop_playback(self, message):
         self.gen += 1                  # descarta cargas y búsquedas de parecidas en curso
         self.player.stop()
-        self.current, self.loading = None, False
+        self.current, self.loading, self.parked = None, False, None
         self.set_track_info(message, "Pulsa / para buscar música")
         self.query_one("#seek", SeekBar).set(0, 0)
         self.query_one("#cover", Cover).set_image(None)
@@ -409,7 +467,7 @@ class YTM(App):
         with self.lock:
             if gen != self.gen:        # mientras cargaba, ya pediste otra canción
                 return
-            self.player.play(url, user_agent)
+            self.player.play(url, user_agent, self.start_at)
             self.started_at = time.monotonic()
             self.loading = False
 
@@ -459,7 +517,7 @@ class YTM(App):
             self.play_index(len(self.queue) - 1)
         else:
             self.refresh_queue()
-            self.notify(track["title"], title="Añadida a la cola", timeout=2)
+            self.notify(track["title"], title="Añadida a la cola", timeout=2, markup=False)
 
     def remove_from_queue(self, i):
         del self.queue[i]
@@ -489,14 +547,54 @@ class YTM(App):
             return
         self.call_from_thread(self.show_results, res)
 
-    def show_results(self, res):
-        self.results = res
+    def show_results(self, res, favorites=False):
+        self.results, self.showing_favorites = res, favorites
+        self.refresh_results()
         table = self.query_one("#results", DataTable)
-        table.clear()
-        for t in res:
-            table.add_row(t["title"][:40], fmt_time(t["duration"]), t["channel"][:16])
-        table.border_title = f"Resultados ({len(res)})"
+        table.move_cursor(row=0)
         table.focus()
+
+    def refresh_results(self):
+        table = self.query_one("#results", DataTable)
+        row = table.cursor_row
+        table.clear()
+        for t in self.results:
+            table.add_row("♥" if t["id"] in self.favorites else "", Text(t["title"][:40]),
+                          fmt_time(t["duration"]), Text(t["channel"][:16]))
+        name = "Favoritas" if self.showing_favorites else "Resultados"
+        table.border_title = f"{name} ({len(self.results)})"
+        if self.results:
+            table.move_cursor(row=min(row, len(self.results) - 1))
+
+    # ----------------------------------------------------------- favoritas --
+    def toggle_favorite(self, track):
+        on = track["id"] not in self.favorites
+        if not self.store.set_favorite(track, on):
+            self.notify("No se pudo guardar el cambio", title="Favoritas", severity="error")
+            return
+        (self.favorites.add if on else self.favorites.discard)(track["id"])
+        if self.showing_favorites:
+            self.results = self.store.favorites()
+        self.refresh_results()
+        self.refresh_queue()
+        self.notify(track["title"], title="♥ Añadida a favoritas" if on else "Quitada de favoritas",
+                    timeout=2, markup=False)
+
+    def action_favorite(self):
+        """La fila elegida en el panel con foco; el botón ♥ marca la que está sonando."""
+        for name, tracks in (("#results", self.results), ("#queue", self.queue)):
+            table = self.query_one(name, DataTable)
+            if self.focused is table and tracks:
+                self.toggle_favorite(tracks[table.cursor_row])
+
+    def favorite_current(self):
+        if self.current is not None:
+            self.toggle_favorite(self.queue[self.current])
+
+    def action_show_favorites(self):
+        self.show_results(self.store.favorites(), favorites=True)
+        if not self.results:
+            self.notify("Marca canciones con la tecla f", title="Aún no tienes favoritas", timeout=3)
 
     @on(DataTable.RowSelected)
     def on_row(self, event: DataTable.RowSelected):
@@ -519,7 +617,10 @@ class YTM(App):
         self.query_one("#results", DataTable).focus()
 
     def action_toggle(self):
-        self.player.toggle()
+        if self.parked is not None:
+            self.play_index(self.current, record=False, start=self.parked)
+        else:
+            self.player.toggle()
 
     def action_next(self):
         self.next()
@@ -527,6 +628,8 @@ class YTM(App):
     def action_prev(self):
         if self.history:
             self.play_index(self.history.pop(), record=False)
+        elif self.parked is not None:
+            self.play_index(self.current, record=False)
         else:
             self.player.restart()
 
@@ -565,14 +668,17 @@ class YTM(App):
     @on(Button.Pressed)
     def on_button(self, event: Button.Pressed):
         actions = {"btn-prev": self.action_prev, "btn-toggle": self.action_toggle,
-                   "btn-next": self.action_next, "btn-shuffle": self.action_shuffle,
+                   "btn-next": self.action_next, "btn-fav": self.favorite_current,
+                   "btn-shuffle": self.action_shuffle,
                    "btn-repeat": self.action_repeat, "btn-auto": self.action_autoplay,
                    "btn-voldown": lambda: self.action_volume(-5),
                    "btn-volup": lambda: self.action_volume(5)}
         actions[event.button.id]()
 
     def on_unmount(self):
+        self.save_session()            # antes de parar: después ya no se sabe en qué segundo iba
         self.player.stop()
+        self.store.close()
 
 
 if __name__ == "__main__":
